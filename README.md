@@ -23,7 +23,7 @@ Click the speech bubble with a check mark in the right dock to open the review p
 1. **Review changes as you would in Microsoft Word.** Like Word’s Track Changes feature, the plugin lets you suggest edits and decide later which ones to keep.
 2. **Edit directly in your note.** The panel opens in **修订** (Markup) mode. When you see **自动修订中** (Tracking changes), click a paragraph or heading and type, press Backspace, replace a selection, or paste a single line of text. The plugin groups adjacent edits so you can review separate changes individually.
 3. **Compare versions.** Choose **改后** (Proposed) to see the text with all suggested changes applied, or **原文** (Original) to see the original wording.
-4. **Review pending items.** Under **待处理** (Pending), choose **接受** (Accept) to apply an edit to the note or **拒绝** (Reject) to discard it. Choose **解决** (Resolve) to mark a comment as addressed.
+4. **Review pending items.** Under **待处理** (Pending), choose **接受** (Accept) to apply an edit to the note or **拒绝** (Reject) to discard it. Choose **解决** (Resolve) to mark a comment as addressed. The text updates automatically when you accept or reject an edit. The item moves from **待处理** (Pending) to **已处理** (Reviewed), and its markup disappears from the note.
 5. **Add a comment.** Select text and click **＋ 批注** (Add comment). If the selection overlaps a pending edit, accept or reject that edit first.
 6. **Resume normal editing.** Close the panel to see the note without pending changes. Reopen it to see your saved suggestions and comments again.
 
