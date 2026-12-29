@@ -1,0 +1,36 @@
+{
+  "name": "siyuan-review",
+  "author": "wquanoo",
+  "version": "0.4.0",
+  "minAppVersion": "3.9.1",
+  "disabledInPublish": true,
+  "backends": [
+    "windows",
+    "linux",
+    "darwin"
+  ],
+  "frontends": [
+    "desktop",
+    "desktop-window"
+  ],
+  "displayName": {
+    "default": "SiYuan Review",
+    "zh-CN": "审阅与修订"
+  },
+  "description": {
+    "default": "Track edits inline, add comments and accept or reject changes in SiYuan. Chinese interface.",
+    "zh-CN": "在思源正文中实时显示增删痕迹，手动添加批注，逐条接受或拒绝修订。"
+  },
+  "readme": {
+    "default": "README.md",
+    "zh-CN": "README_zh_CN.md"
+  },
+  "keywords": [
+    "审阅",
+    "修订",
+    "批注",
+    "track changes",
+    "comments"
+  ],
+  "url": "https://github.com/wquanoo/siyuan-review"
+}
