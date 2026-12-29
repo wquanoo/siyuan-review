@@ -4,7 +4,15 @@
 
 Open the review dock to suggest changes directly in your notes. Deletions appear in red with a strikethrough. Insertions appear in green with an underline.
 
-![An inline edit in a test note](inline.png)
+## Screenshots
+
+**Inline edits** · Red strikethrough marks deleted text. Green underlining marks additions.
+
+![A greeting and a question edited inline](track-changes.png)
+
+**Review panel** · Jump to the original passage, resolve comments, and accept or reject each change.
+
+![The review panel with a comment and a suggested edit awaiting review](review-panel.png)
 
 ## Try it on a copy
 
