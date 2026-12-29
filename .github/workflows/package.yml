@@ -12,7 +12,7 @@ jobs:
       - run: |
           node --check index.js
           node prepare.cjs
-          zip package.zip plugin.json index.js index.css LICENSE README.md README_zh_CN.md inline.png
+          zip package.zip plugin.json index.js index.css LICENSE README.md README_zh_CN.md inline.png icon.png preview.png review-panel.png track-changes.png
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
