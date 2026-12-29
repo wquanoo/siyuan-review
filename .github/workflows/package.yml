@@ -1,0 +1,19 @@
+name: Build SiYuan package
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          node --check index.js
+          node prepare.cjs
+          zip package.zip plugin.json index.js index.css LICENSE README.md README_zh_CN.md inline.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: package.zip
