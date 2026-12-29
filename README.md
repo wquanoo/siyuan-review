@@ -1,6 +1,6 @@
 # SiYuan Review · 审阅与修订
 
-[中文说明](README_zh_CN.md) · 0.4.0 Beta · SiYuan Desktop 3.9.1+ · Chinese interface · Tested mainly on Windows
+[中文说明](README_zh_CN.md) · 0.4.1 · SiYuan Desktop 3.9.1+ · Chinese interface · Tested mainly on Windows
 
 Open the review dock to suggest changes directly in your notes. Deletions appear in red with a strikethrough. Insertions appear in green with an underline.
 
@@ -38,3 +38,4 @@ The plugin stores original paragraphs, edits and comments in the workspace at `d
 ## Credits
 
 Developed with AI assistance. The review workflow was inspired by [MDXG Redline](https://github.com/oubakiou/mdxg-redline). This independent plugin is distributed under the [MIT License](LICENSE).
+

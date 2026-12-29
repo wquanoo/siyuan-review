@@ -1,7 +1,7 @@
 {
   "name": "siyuan-review",
   "author": "wquanoo",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minAppVersion": "3.9.1",
   "disabledInPublish": true,
   "backends": [
@@ -32,5 +32,7 @@
     "track changes",
     "comments"
   ],
-  "url": "https://github.com/wquanoo/siyuan-review"
+  "url": "https://github.com/wquanoo/siyuan-review",
+  "icon": "icon.png",
+  "preview": "preview.png"
 }

@@ -1,4 +1,4 @@
-# 审阅与修订 0.4.0 Beta
+# 审阅与修订 0.4.1
 
 [English](README.md) · 思源桌面版 3.9.1 及以上 · 主要在 Windows 上测试
 
@@ -37,3 +37,4 @@
 ## 致谢与许可
 
 本项目使用 AI 辅助开发，审阅流程受到 [MDXG Redline](https://github.com/oubakiou/mdxg-redline) 启发。插件独立实现，采用 [MIT 许可证](LICENSE)。
+
