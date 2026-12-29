@@ -1,6 +1,6 @@
 # SiYuan Review · 审阅与修订
 
-[中文说明](README_zh_CN.md) · Beta · SiYuan Desktop 3.9.1+ · Chinese interface
+[中文说明](README_zh_CN.md) · 0.4.0 Beta · SiYuan Desktop 3.9.1+ · Chinese interface · Tested mainly on Windows
 
 Open the review dock to suggest changes directly in your notes. Deletions appear in red with a strikethrough. Insertions appear in green with an underline.
 
@@ -14,15 +14,24 @@ Open the review dock to suggest changes directly in your notes. Deletions appear
 
 ![The review panel with a comment and a suggested edit awaiting review](review-panel.png)
 
-## Try it on a copy
+## Installation and usage
 
-1. Back up important notes. Install the release asset named **package.zip** via the local package option in the marketplace, then enable SiYuan Review.
-2. Open the speech bubble with a check mark in the right dock. Click a paragraph and type. Switch between **修订** (markup), **改后** (proposed text) and **原文** (original).
-3. Choose **接受** to write a suggestion to the note or **拒绝** to discard it. For comments, select unchanged text and choose **＋ 批注**. Close the dock to resume normal editing.
+Download **package.zip** from the [Releases page](https://github.com/wquanoo/siyuan-review/releases). In SiYuan Desktop, go to **Settings → Marketplace → Downloaded** and choose **Install local package**. Select the ZIP file and enable SiYuan Review. Back up important notes and try the plugin on a copy first.
+
+Click the speech bubble with a check mark in the right dock to open the review panel.
+
+1. **Review changes as you would in Microsoft Word.** Like Word’s Track Changes feature, the plugin lets you suggest edits and decide later which ones to keep.
+2. **Edit directly in your note.** The panel opens in **修订** (Markup) mode. When you see **自动修订中** (Tracking changes), click a paragraph or heading and type, press Backspace, replace a selection, or paste a single line of text. The plugin groups adjacent edits so you can review separate changes individually.
+3. **Compare versions.** Choose **改后** (Proposed) to see the text with all suggested changes applied, or **原文** (Original) to see the original wording.
+4. **Review pending items.** Under **待处理** (Pending), choose **接受** (Accept) to apply an edit to the note or **拒绝** (Reject) to discard it. Choose **解决** (Resolve) to mark a comment as addressed.
+5. **Add a comment.** Select text and click **＋ 批注** (Add comment). If the selection overlaps a pending edit, accept or reject that edit first.
+6. **Resume normal editing.** Close the panel to see the note without pending changes. Reopen it to see your saved suggestions and comments again.
 
 ## Limits and privacy
 
-Edit one paragraph or heading at a time. Avoid tables, embedded content, block references, line breaks, simultaneous edits and formatting commands. Replacing a range across styles can carry over the starting style. Accepted changes have no dedicated undo button. If the original changes, review stale suggestions manually. Testing has focused on Windows.
+Work in one paragraph or heading at a time. The plugin supports common inline formatting such as bold, italics and links. Text may temporarily appear unformatted while you edit. If a replacement spans multiple styles, it inherits the style at the start of the selection.
+
+Tracking does not support embedded content, block references, code blocks, tables, edits across paragraphs, line breaks or block operations. During review, avoid formatting commands and edits to the same text from other plugins or windows. Close the panel before making ordinary edits. There is no dedicated undo button for accepted changes.
 
 The plugin stores original paragraphs, edits and comments in the workspace at `data/storage/petal/siyuan-review/reviews.json`. Resolved items remain there. Workspace sync may copy this file. The plugin uses SiYuan APIs and does not send notes to AI services.
 
