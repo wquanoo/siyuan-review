@@ -1,41 +1,45 @@
-# SiYuan Review · 审阅与修订
+# 审阅与修订 1.0
 
-[中文说明](README_zh_CN.md) · 0.4.1 · SiYuan Desktop 3.9.1+ · Chinese interface · Tested mainly on Windows
+## 一、针对情况
 
-Open the review dock to suggest changes directly in your notes. Deletions appear in red with a strikethrough. Insertions appear in green with an underline.
+在思源里改稿，写到第八段，突然觉得第一句还是原来那个词好。可中间七段的修改都想留下，这时候你会按几次撤销？
 
-## Screenshots
+参考 Word 的审阅习惯，我做了「审阅与修订」。打开侧栏，照常改稿。等你想好了，回到第一句，单独拒绝那一处就行。
 
-**Inline edits** · Red strikethrough marks deleted text. Green underlining marks additions.
+## 二、功能示例
 
-![A greeting and a question edited inline](track-changes.png)
+### 🔴 正文修订
 
-**Review panel** · Jump to the original passage, resolve comments, and accept or reject each change.
+红色删除线标出删去的文字，绿色下划线标出新增的文字。比如下面这句话里，时间、运动和晚饭都改了。想把「晚上」换回「早上」？只拒绝第一处，跑步和火锅都能留下。
 
-![The review panel with a comment and a suggested edit awaiting review](review-panel.png)
+![同一句话里的三处修订](track-changes.png)
 
-## Installation and usage
+### 🔴 侧栏审阅
 
-Download **package.zip** from the [Releases page](https://github.com/wquanoo/siyuan-review/releases). In SiYuan Desktop, go to **Settings → Marketplace → Downloaded** and choose **Install local package**. Select the ZIP file and enable SiYuan Review. Back up important notes and try the plugin on a copy first.
+点击正文里的修改，侧栏会找到对应记录。点卡片上的「定位」，就能回到正文。只想看批注？收起「修订」就能直接看到「批注」。记录多时，顶部按钮始终留在原位，用「上一处」「下一处」就能逐个看完。
 
-Click the speech bubble with a check mark in the right dock to open the review panel.
+![侧栏里独立的三处修改](review-panel.png)
 
-1. **Review changes as you would in Microsoft Word.** Like Word’s Track Changes feature, the plugin lets you suggest edits and decide later which ones to keep.
-2. **Edit directly in your note.** The panel opens in **修订** (Markup) mode. When you see **自动修订中** (Tracking changes), click a paragraph or heading and type, press Backspace, replace a selection, or paste a single line of text. The plugin groups adjacent edits so you can review separate changes individually.
-3. **Compare versions.** Choose **改后** (Proposed) to see the text with all suggested changes applied, or **原文** (Original) to see the original wording.
-4. **Review pending items.** Under **待处理** (Pending), choose **接受** (Accept) to apply an edit to the note or **拒绝** (Reject) to discard it. Choose **解决** (Resolve) to mark a comment as addressed. The text updates automatically when you accept or reject an edit. The item moves from **待处理** (Pending) to **已处理** (Reviewed), and its markup disappears from the note.
-5. **Add a comment.** Select text and click **＋ 批注** (Add comment). If the selection overlaps a pending edit, accept or reject that edit first.
-6. **Resume normal editing.** Close the panel to see the note without pending changes. Reopen it to see your saved suggestions and comments again.
+还没想好怎么改？选中文字，点「＋ 批注」先记下想法。全部接受或拒绝修订后，批注依然保留，等问题解决了再点「解决」。
 
-## Limits and privacy
+## 三、安装与使用
 
-Work in one paragraph or heading at a time. The plugin supports common inline formatting such as bold, italics and links. Text may temporarily appear unformatted while you edit. If a replacement spans multiple styles, it inherits the style at the start of the selection.
+🔴 **从集市安装**
 
-Tracking does not support embedded content, block references, code blocks, tables, edits across paragraphs, line breaks or block operations. During review, avoid formatting commands and edits to the same text from other plugins or windows. Close the panel before making ordinary edits. There is no dedicated undo button for accepted changes.
+在思源桌面版 3.9.1 或更高版本中打开「设置 → 集市 → 插件」，搜索「审阅与修订」，安装并启用。使用过独立测试版的朋友，请先处理好旧草稿并停用测试版。
 
-The plugin stores original paragraphs, edits and comments in the workspace at `data/storage/petal/siyuan-review/reviews.json`. Resolved items remain there. Workspace sync may copy this file. The plugin uses SiYuan APIs and does not send notes to AI services.
+🔴 **开始改稿**
 
-## Credits
+1. 打开文档，点右侧铅笔图标，默认进入「修订」。直接在正文区域编辑草稿，接受后才写回原文。
+2. 点击「改后」通读修改结果，点击「原文」对照当前正文。切回「修订」就可以逐处接受或拒绝。
+3. 中途收起侧栏，有待处理修订的原文在本机编辑区保持只读。重新打开侧栏继续改稿。处理完全部修订后收起侧栏，即可正常编辑。仅剩批注时不锁定。
+4. 在「已处理」查看记录，清空只影响当前文档的已处理记录。没有待处理修订时，可点「刷新原文」读取最新保存的正文。
 
-Developed with AI assistance. The review workflow was inspired by [MDXG Redline](https://github.com/oubakiou/mdxg-redline). This independent plugin is distributed under the [MIT License](LICENSE).
+### 开始前的小提醒
+
+- 普通纯文本段落和标题支持逐处处理。富文本、列表、表格、引述块和跨段修改可能按块或按组处理。复杂嵌入、块重排等操作暂未完整支持。
+- 本轮首次接受前会调用思源文档历史保存原稿。若接受过修改，收起侧栏或切换文档时再保存改稿。插件没有独立撤销按钮，历史保留期限由思源设置决定。重要文档请先备份。
+- 草稿、原文副本、批注和记录保存在当前客户端的本地存储中。清理缓存可能导致丢失。导出的 JSON 含文档内容，请妥善保管，当前版本暂不支持导入。请避免多端同时改稿。
+
+审阅流程受到 [MDXG Redline](https://github.com/oubakiou/mdxg-redline) 启发。项目由 AI 辅助开发，采用 [MIT 许可证](LICENSE)。
 
