@@ -265,22 +265,43 @@ function patchOne(t,accept){
  e.textContent=e.textContent.slice(0,start)+to+e.textContent.slice(start+from.length);
  return n;
 }
-function revisions(base,after){
- const old=new Map(base.map(n=>[idOf(n),n])),live=new Set(after.map(idOf));
- const split=after.some((n,i)=>i>0&&!old.has(idOf(n))&&n.matches(selector)&&old.has(idOf(after[i-1]))&&!same([old.get(idOf(after[i-1]))],[after[i-1]]));
- const structural=split||base.some(n=>!live.has(idOf(n)))||ids(after.filter(n=>old.has(idOf(n))))!==ids(base);
- const result=[],independent=new Set();
- const nested=nodes=>new Set(nodes.flatMap(n=>[...n.querySelectorAll("[data-node-id]")].map(idOf)));
- const prev=nested(base),next=nested(after);
+// Weave deleted and inserted blocks around their surviving neighbours.
+function blockOrder(base,after){
+ const old=new Set(base.map(idOf)),live=new Set(after.map(idOf));
+ if(ids(base.filter(n=>live.has(idOf(n))))!==ids(after.filter(n=>old.has(idOf(n)))))return null;
+ const order=[];let i=0;
  for(const n of after){
-  const key=idOf(n),o=old.get(key);
-  if(o&&same([o],[n])){independent.add(key);continue}
-  if(structural)continue;
-  const oldChildren=nested(o?[o]:[]),newChildren=nested([n]);
-  if([...newChildren].some(k=>(prev.has(k)||old.has(k))&&!oldChildren.has(k))||[...oldChildren].some(k=>next.has(k)&&!newChildren.has(k))||prev.has(key)){return [{key:"group",a:base,b:after}]}
-  independent.add(key);result.push({key,a:o?[o]:[],b:[n]});
+  while(i<base.length&&!live.has(idOf(base[i])))order.push(idOf(base[i++]));
+  order.push(idOf(n));
+  if(old.has(idOf(n)))i++;
  }
- if(structural)result.push({key:"group",a:base.filter(n=>!independent.has(idOf(n))),b:after.filter(n=>!independent.has(idOf(n)))});
+ while(i<base.length)order.push(idOf(base[i++]));
+ return order;
+}
+function mergeBlocks(base,after,chosen,accept){
+ const old=new Map(base.map(n=>[idOf(n),n])),live=new Map(after.map(n=>[idOf(n),n]));
+ const order=blockOrder(base,after);
+ if(!order)fail("块顺序已变化");
+ return order.map(k=>(chosen.has(k)===accept?live:old).get(k)).filter(Boolean);
+}
+function revisions(base,after){
+ const old=new Map(base.map(n=>[idOf(n),n])),live=new Map(after.map(n=>[idOf(n),n]));
+ const order=blockOrder(base,after);
+ const group=[{key:"group",a:base,b:after}];
+ if(!order||old.size!==base.length||live.size!==after.length)return group;
+ // Keep moves between containers atomic.
+ const owner=new Map();
+ for(const n of base)for(const child of [n,...n.querySelectorAll("[data-node-id]")])owner.set(idOf(child),idOf(n));
+ for(const n of after)for(const child of [n,...n.querySelectorAll("[data-node-id]")]){
+  const from=owner.get(idOf(child));
+  if(from&&from!==idOf(n))return group;
+ }
+ const result=[];
+ for(const key of order){
+  const a=old.get(key),b=live.get(key);
+  if(a&&b&&same([a],[b]))continue;
+  result.push({key,a:a?[a]:[],b:b?[b]:[]});
+ }
  return result;
 }
 function groupText(t){
@@ -569,6 +590,7 @@ module.exports=class DraftReview extends Plugin{
   this.seq=(this.seq||0)+1;this.loading=false;
   if(this.w&&!this.busy&&!this.skipFlush)this.flush();
   this.skipFlush=false;this.dirty=false;this.baseline=null;
+  this.releaseTitle();
   this.original=null;this.syncLocks();this.obs?.disconnect();this.events?.abort();clearTimeout(this.saveTimer);clearTimeout(this.maxTimer);this.maxTimer=null;
   this.clearInk();CSS.highlights?.delete("rd9-native");
   this.lite?.destroy();this.host?.remove();
@@ -597,7 +619,7 @@ module.exports=class DraftReview extends Plugin{
    if(this.source)this.leave();
    if(this.panel)this.panel.textContent="请打开一篇文档";return;
   }
-  if(this.source===p&&this.doc===id)return;
+  if(this.source===p&&this.doc===id){if(this.w)this.syncTitle();return}
   this.leave();this.source=p;this.doc=id;const seq=this.seq;
   this.panel.textContent="正在准备草稿…";
   try{
@@ -632,7 +654,45 @@ module.exports=class DraftReview extends Plugin{
   if(!a.length||a.length!==children.length||a.some((n,i)=>idOf(n)!==children[i].id))fail("无法取得完整正文");
   return a;
  }
+ releaseTitle(){
+  if(this.titleLock)this.titleLock.node.inert=this.titleLock.inert;
+  this.titleLock=this.readonlyTitle=null;
+  this.headerResize?.disconnect();
+ }
+ syncTitle(){
+  const content=this.original?.closest(".protyle-content");
+  if(!content||!this.host||!this.w)return;
+  // Leave the native navigation above the draft overlay.
+  const parent=this.host.parentElement;
+  const top=content.getBoundingClientRect().top-parent.getBoundingClientRect().top-parent.clientTop;
+  if(top>=0&&top<parent.clientHeight)this.host.style.top=top+"px";
+  const title=content.querySelector(".protyle-title__input");
+  const box=title?.closest(".protyle-title");
+  if(this.titleLock&&this.titleLock.node!==title){
+   this.titleLock.node.inert=this.titleLock.inert;this.titleLock=null;
+  }
+  if(title&&!this.titleLock){this.titleLock={node:title,inert:title.inert};title.inert=true}
+  if(!this.readonlyTitle){
+   const head=document.createElement("div"),label=document.createElement("div");
+   head.className="protyle-title rd-title";label.className="protyle-title__input";
+   label.setAttribute("role","heading");label.setAttribute("aria-level","1");label.contentEditable="false";
+   head.append(label);this.w.before(head);this.readonlyTitle=head;
+  }
+  const head=this.readonlyTitle,label=head.firstChild;
+  const text=title?.textContent||this.source.block.rootTitle||"";
+  if(label.textContent!==text)label.textContent=text;
+  head.hidden=!text;
+  const padding=getComputedStyle(this.original);
+  const margin=box&&getComputedStyle(box);
+  head.style.margin=margin?.margin||("16px "+padding.paddingRight+" 0 "+padding.paddingLeft);
+  this.w.style.paddingLeft=padding.paddingLeft;this.w.style.paddingRight=padding.paddingRight;
+  if(title){
+   const css=getComputedStyle(title);
+   for(const prop of ["fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","color"])label.style[prop]=css[prop];
+  }
+ }
  create(data){
+  this.releaseTitle();
   this.obs?.disconnect();this.events?.abort();this.clearInk();this.lite?.destroy();
   this.host.replaceChildren();this.host.inert=false;
   this.lite=new Protyle(this.app,this.host,{lite:true,render:{title:false,breadcrumb:false,gutter:true}});
@@ -657,6 +717,9 @@ module.exports=class DraftReview extends Plugin{
     }
    }
   }
+  this.syncTitle();
+  this.headerResize=new ResizeObserver(()=>this.syncTitle());
+  this.headerResize.observe(this.original.closest(".protyle-content"));
   this.events=new AbortController();
   const on=(el,name,fn)=>el.addEventListener(name,fn,{capture:true,signal:this.events.signal});
   const draw=()=>{if(this.frame)return;this.frame=requestAnimationFrame(()=>{this.frame=null;if(this.w&&!this.preview)this.nativeInk(this.lite.protyle)})};
@@ -720,6 +783,11 @@ module.exports=class DraftReview extends Plugin{
  }
  target(t){
   const id=t.block||t.key;
+  if(!t.b.length&&id!=="group"){
+   const live=new Map([...this.w.children].map(n=>[this.map.get(idOf(n))||idOf(n),n]));
+   const next=this.base.slice(this.base.indexOf(t.a[0])+1).find(n=>live.has(idOf(n)));
+   return next?live.get(idOf(next)):this.w.lastElementChild;
+  }
   const n=id==="group"?t.b[0]||t.a[0]:null;
   return [...this.w.children].find(b=>(this.map.get(idOf(b))||idOf(b))===(n?idOf(n):id))||(n?this.w.firstElementChild:null);
  }
@@ -768,6 +836,7 @@ module.exports=class DraftReview extends Plugin{
   let n=e.target;while(n&&n.parentElement!==this.w)n=n.parentElement;
   if(!n)return;
   for(const t of this.changes){
+   if(!t.b.length)continue;
    if(this.target(t)!==n&&t.key!=="group")continue;
    if(t.edit){
     const r=this.markRange(t,n);
@@ -785,7 +854,7 @@ module.exports=class DraftReview extends Plugin{
   const out='<div style="display:flex;align-items:center;gap:8px"><span role="status" class="'+(this.dirty?"rd-unsaved":"")+'" style="flex:1;font-size:12px">'+status+'</span>'+button("save","保存")+'</div><div>'+button("marks","修订",!this.hideInk&&!this.preview)+button("clean","改后",this.hideInk&&!this.preview)+button("original","原文",this.preview)+'</div><p>'+(!this.store?'仅客户端缓存 · ':'')+(this.error?esc(this.error):this.conflict?"原文已变化，暂停写入。请先核对原文和草稿。":c.length?"原文已锁定 · 处理完修订后解除":"本机草稿 · 接受后写入原文")+'</p><div>'+button("note","＋ 批注")+button("refresh","刷新原文")+'</div><div>'+button("pending","待处理 "+(c.length+notes.length),!this.history)+button("history","已处理 "+done.length,this.history)+'</div>'+
   (this.history?(done.length?button("clear","清空本文档已处理记录")+'<main class="rd-records">'+done.map(x=>'<article>'+esc(x.label)+'<p>'+esc(x.text)+'</p></article>').join("")+"</main>":"暂无已处理记录"):
   fold("foldEdits","修订",c.length,this.foldEdits)+(this.foldEdits?"":(c.length?'<div class="rd-nav">'+button("prev","↑ 上一处")+'<span>'+(c.findIndex(t=>t.key===this.current)+1||"–")+' / '+c.length+'</span>'+button("next","下一处 ↓")+'</div>':'<h4>暂无修订</h4>')+(c.length?'<div>'+button("acceptAll","全部接受",true)+button("rejectAll","全部拒绝")+'</div>':"")+
-  (c.length?'<main class="rd-records rd-edits">'+c.map(t=>card(t.key,"<strong>"+(t.key==="group"?"跨段结构及关联修订":titleOf(t.b[0]))+"</strong><section>"+(t.key==="group"?groupText(t):t.context||describe(t.a,t.b))+"</section>",button("accept","接受",true)+button("reject","拒绝"))).join("")+
+  (c.length?'<main class="rd-records rd-edits">'+c.map(t=>card(t.key,"<strong>"+(t.key==="group"?"跨段结构及关联修订":(t.b.length?"":"删除 · ")+titleOf(t.b[0]||t.a[0]))+"</strong><section>"+(t.key==="group"?groupText(t):t.context||describe(t.a,t.b))+"</section>",button("accept","接受",true)+button("reject","拒绝"))).join("")+
   "</main>":""))+fold("foldNotes","批注",notes.length,this.foldNotes)+(this.foldNotes?"":notes.length?'<main class="rd-records rd-notes">'+notes.map(n=>card(n.key,esc(n.quote)+"<p>"+esc(n.text)+"</p>",button("resolve","解决"))).join("")+"</main>":"<p>暂无批注</p>"));
   if(out!==this.last||!this.panel.querySelector("button")){this.positions??={};
    for(const el of this.panel.querySelectorAll("main"))this.positions[el.className]=el.scrollTop;
@@ -847,10 +916,10 @@ module.exports=class DraftReview extends Plugin{
     if(action.endsWith("All")&&!window.confirm((accept?"接受并写入":"拒绝")+"这 "+list.length+" 组修订？批注会保留。"))return;
     this.busy=true;this.host.inert=true;
     const part=key&&list[0].edit?list[0]:null;const chosen=new Set(list.map(x=>x.block||x.key)),all=chosen.has("group");
-    const previous=new Map(this.base.map(n=>[idOf(n),n]));
-    const expected=all?this.after:this.after.filter(n=>chosen.has(idOf(n))||previous.has(idOf(n))).map(n=>chosen.has(idOf(n))?(part?patchOne(part,true):n):previous.get(idOf(n)));
+    const expected=all?this.after:part?this.base.map(n=>idOf(n)===part.block?patchOne(part,true):n):mergeBlocks(this.base,this.after,chosen,true);
     const next=expected.filter(n=>all||chosen.has(idOf(n)));
     if(accept){
+     if(!expected.length)fail("请先接受新增段落，再删除最后一段");
      if(this.source.disabled||this.original.contentEditable==="false"||editor()!==this.source||this.source.block.rootID!==this.doc)fail("原文只读或已切换，请重新打开");
      if(this.conflict||!same(this.base,await this.readDoc())){this.conflict=true;fail("原文已变化，未写入")}
      const before=new Map(this.base.map(n=>[idOf(n),n])),ops=[];
@@ -863,7 +932,7 @@ module.exports=class DraftReview extends Plugin{
       if(old)ops.push({action:"update",id,data:n.outerHTML});
       else ops.push({action:"insert",id,data:n.outerHTML,...(i?{previousID:idOf(expected[i-1])}:{parentID:this.doc})});
      }
-     if(all)for(const n of this.base)if(!this.after.some(a=>idOf(a)===idOf(n))){
+     for(const n of this.base)if(!expected.some(a=>idOf(a)===idOf(n))){
       if(!n.matches(selector+', [data-type="NodeList"], [data-type="NodeTable"], [data-type="NodeBlockquote"], [data-type="NodeCallout"],[data-type="NodeSuperBlock"],[data-type="NodeMathBlock"],[data-type="NodeCodeBlock"]')||n.querySelector("img,video,audio,[data-type=NodeBlockQueryEmbed]"))fail("暂不支持删除复杂块");
       ops.push({action:"delete",id:idOf(n)});
      }
@@ -890,7 +959,9 @@ module.exports=class DraftReview extends Plugin{
      this.after=part&&this.changes.some(t=>t.block===part.block&&t!==part)?this.after:all?current:this.after.map(n=>chosen.has(idOf(n))?current.find(x=>idOf(x)===idOf(n)):n);
     }else{
      const reset=this.conflict&&list.length===this.changes.length;if(reset){this.base=await this.readDoc();this.conflict=false}
-     this.after=part&&!reset?this.after.map(n=>idOf(n)===part.block?patchOne(part,false):n):all||reset?this.base:this.after.map(n=>chosen.has(idOf(n))?this.base.find(x=>idOf(x)===idOf(n)):n).filter(Boolean);
+     const rejected=part&&!reset?this.after.map(n=>idOf(n)===part.block?patchOne(part,false):n):all||reset?this.base:mergeBlocks(this.base,this.after,chosen,false);
+     if(!rejected.length)fail("请先恢复一个已删除的段落");
+     this.after=rejected;
     }
     for(const t of list)m.done.unshift({label:accept?"已接受":"已拒绝",text:t.edit?t.edit.del+" → "+t.edit.add:cardText(t.a)+" → "+cardText(t.b)});
     const at=this.changes.indexOf(list[0]);this.current=null;this.busy=false;this.create(html(this.after));
