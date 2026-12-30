@@ -1,7 +1,7 @@
 {
   "name": "siyuan-review",
   "author": "wquanoo",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "3.9.1",
   "disabledInPublish": true,
   "backends": [
@@ -35,3 +35,4 @@
   "icon": "icon.png",
   "preview": "preview.png"
 }
+

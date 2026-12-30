@@ -353,7 +353,144 @@ function describe(a,b){
  return (label?label+"<br>":"")+s+esc(now.slice(last));
 }
 module.exports=class DraftReview extends Plugin{
+ initStore(){
+  const root=window.siyuan?.config?.system?.workspaceDir||window.siyuan?.config?.system?.workspace;
+  if(!root)return;
+  try{
+   const req=window.require||require,fs=req("fs"),path=req("path");
+   if(fs?.readFileSync&&path.isAbsolute(root))this.store={fs,path,dir:path.join(root,"review-local")};
+  }catch{}
+ }
+ fileFor(key){
+  const id=key.slice("review-lite9:".length);
+  if(!/^\d{14}-[a-z0-9]{7}$/.test(id))fail("文档 ID 无效");
+  return this.store.path.join(this.store.dir,id+".json");
+ }
+ readReview(key,cached=false){
+  if(this.store){
+   const {fs}=this.store,file=this.fileFor(key);
+   const stat=fs.statSync(file,{throwIfNoEntry:false});
+   if(stat){
+    const stamp=stat.mtimeMs+":"+stat.size+":"+stat.ino;
+    const last=this.lockCache.get(key);
+    if(cached&&last?.stamp===stamp)return last.raw;
+    const raw=fs.readFileSync(file,"utf8");
+    const data=JSON.parse(raw);
+    if(!Array.isArray(data?.notes)||!Array.isArray(data?.done))fail("审阅文件损坏，已停止写入");
+    if(cached)this.lockCache.set(key,{raw,stamp,pending:!!data.draft});
+    return raw;
+   }
+  }
+  const raw=localStorage.getItem(key);
+  if(!cached&&this.store&&raw)this.migrate=true;
+  return raw;
+ }
+ writeReview(raw){
+  if(!this.store){localStorage.setItem(this.key,raw);return}
+  const {fs,dir}=this.store,file=this.fileFor(this.key),tmp=file+"."+crypto.randomUUID()+".tmp";
+  fs.mkdirSync(dir,{recursive:true});
+  try{
+   const fd=fs.openSync(tmp,"wx",0o600);
+   try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+   if(this.readReview(this.key)!==this.raw)fail("其他窗口已更新草稿，请重新打开");
+   fs.renameSync(tmp,file);
+  }catch(e){
+   try{fs.unlinkSync(tmp)}catch{}
+   fail("未保存审阅记录："+e.message);
+  }
+  this.lockCache.delete(this.key);
+  try{localStorage.setItem(this.key,raw)}catch{try{localStorage.removeItem(this.key)}catch{}}
+ }
+ state(){
+  const {checkpoint,savedAt,...rest}=this.model;
+  return JSON.stringify(rest);
+ }
+ commitRecord(discard=false){
+  const current=this.readReview(this.key);
+  if(current!==this.raw)fail("其他窗口已更新草稿，请重新打开");
+  const data=JSON.parse(discard?this.baseline:this.state());
+  data.savedAt=discard?this.model.savedAt:Date.now();
+  const raw=JSON.stringify(data);
+  this.writeReview(raw);
+  this.raw=raw;this.model=data;this.baseline=this.state();this.dirty=false;
+  this.syncLocks();
+ }
+ recover(){
+  if(!this.model.checkpoint)return true;
+  const message="检测到上次未保存的修订记录";
+  const detail="恢复修订可继续编辑。放弃修改会回到上次保存的审阅状态。取消会保留临时草稿。";
+  let answer;
+  try{
+   const remote=require("@electron/remote");
+   if(remote?.dialog)answer=remote.dialog.showMessageBoxSync(remote.getCurrentWindow(),{type:"question",title:"审阅与修订",message,detail,buttons:["恢复修订","放弃修改","取消"],defaultId:0,cancelId:2,noLink:true});
+  }catch{}
+  if(answer==null)answer=window.confirm(message+"，是否恢复？")?0:window.confirm("确定放弃修改？取消将保留临时草稿。")?1:2;
+  if(answer===1)this.commitRecord(true);
+  return answer===0||answer===1;
+ }
+ ask(closing=false){
+  const message="是否保存修订记录？";
+  const detail=(closing?"稍后处理会保留临时草稿，下次打开时再选择。":"")+"保存后可继续审阅，不会接受修订。选择不保存将放弃上次保存以来的草稿和批注变化。";
+  try{
+   const remote=require("@electron/remote");
+   if(remote?.dialog)return remote.dialog.showMessageBoxSync(remote.getCurrentWindow(),{type:"question",title:"审阅与修订",message,detail,buttons:["保存","不保存",closing?"稍后处理":"取消"],defaultId:0,cancelId:2,noLink:true});
+  }catch{}
+  return window.confirm(message+"\n"+detail)?0:window.confirm("确定放弃未保存的变化？取消可继续编辑。")?1:2;
+ }
+ confirmLeave(closing=false){
+  if(!this.w)return true;
+  if(this.busy||this.asking)return false;
+  this.asking=true;
+  try{
+   this.flush();
+   if(this.error)fail(this.error);
+   if(!this.dirty)return true;
+   const answer=this.ask(closing);
+   if(answer!==0&&answer!==1)return false;
+   this.commitRecord(answer===1);
+   if(answer===1){
+    this.skipFlush=true;
+    this.events?.abort();this.obs?.disconnect();
+    clearTimeout(this.saveTimer);clearTimeout(this.maxTimer);
+   }
+   this.render();return true;
+  }catch(e){showMessage("未能保存，请保留当前页面并重试 · "+e.message,6000,"error");return false}
+  finally{this.asking=false}
+ }
  onload(){
+  this.initStore();
+  this.onAppClose=()=>{
+   if(!this.w||this.busy||this.asking)return;
+   if(this.confirmLeave(true)||(!this.error&&this.dirty)){
+    this.waitingForShow=true;
+    this.leave();
+    this.resumeReview=()=>{
+     if(document.hidden)return;
+     this.waitingForShow=false;
+     window.removeEventListener("focus",this.resumeReview);
+     document.removeEventListener("visibilitychange",this.resumeReview);
+    };
+    window.addEventListener("focus",this.resumeReview);
+    document.addEventListener("visibilitychange",this.resumeReview);
+   }
+  };
+  try{
+   this.closeIPC=require("electron").ipcRenderer;
+   this.closeIPC.prependListener("siyuan-save-close",this.onAppClose);
+  }catch{}
+  this.beforeExit=e=>{
+   if(!this.confirmLeave()){e.preventDefault();e.returnValue=false}
+   else if(this.skipFlush)this.leave();
+  };
+  window.addEventListener("beforeunload",this.beforeExit,true);
+  this.onDockClick=e=>{
+   if(!this.w||!this.active())return;
+   const el=e.target.closest?.('[data-type="min"],[data-type$="DraftPanel"]');
+   if(!el||!(el.closest(".dock")||el.parentElement?.nextElementSibling===this.panel))return;
+   if(!this.confirmLeave()){e.preventDefault();e.stopImmediatePropagation()}
+   else if(this.skipFlush)this.leave();
+  };
+  window.addEventListener("click",this.onDockClick,true);
   this.changes=[];this.ink=new Map();
   this.locks=new Map();this.lockCache=new Map();
   this.updateLocks=()=>this.syncLocks();
@@ -373,7 +510,7 @@ module.exports=class DraftReview extends Plugin{
     const key="review-lite9:"+id;
     let pending=false;
     try{
-     const raw=localStorage.getItem(key);
+     const raw=this.readReview(key,true);
      if(raw!==this.lockCache.get(key)?.raw)this.lockCache.set(key,{raw,pending:Boolean(raw&&JSON.parse(raw)?.draft)});
      pending=this.lockCache.get(key)?.pending;
     }catch{}
@@ -398,13 +535,20 @@ module.exports=class DraftReview extends Plugin{
  }
 
  onunload(){
+  if(this.resumeReview){
+   window.removeEventListener("focus",this.resumeReview);
+   document.removeEventListener("visibilitychange",this.resumeReview);
+  }
+  this.closeIPC?.removeListener?.("siyuan-save-close",this.onAppClose);
+  window.removeEventListener("beforeunload",this.beforeExit,true);
+  window.removeEventListener("click",this.onDockClick,true);
   clearInterval(this.lockTimer);
   this.eventBus.off("loaded-protyle-static",this.updateLocks);
   this.eventBus.off("switch-protyle",this.updateLocks);
   window.removeEventListener("storage",this.updateLocks);
   this.stop();this.syncLocks(true);
  }
- stop(){clearInterval(this.timer);this.leave();this.panel=null}
+ stop(){clearInterval(this.timer);if(this.w&&!this.busy)this.confirmLeave();this.leave();this.panel=null}
  mount(root){
   this.stop();
   root.innerHTML='<div class="fn__flex-1 fn__flex-column" style="min-height:0;height:100%;overflow:hidden"><div class="block__icons"><div class="block__logo">审阅与修订 · 1.0</div><span class="fn__flex-1"></span><span class="block__icon" data-type="min"><svg><use xlink:href="#iconMin"></use></svg></span></div><div class="rd-panel"></div></div>';
@@ -423,15 +567,28 @@ module.exports=class DraftReview extends Plugin{
   if(edited)this.saveHistory(edited).catch(e=>showMessage("改稿已写入，但关闭时存档失败："+e.message,6000,"error"));
   this.positions={};this.last="";this.current=null;this.composing=this.pointer=false;this.changes=[];this.error="";
   this.seq=(this.seq||0)+1;this.loading=false;
-  if(this.w&&!this.busy)this.flush();
-  this.original=null;this.syncLocks();this.obs?.disconnect();this.events?.abort();clearTimeout(this.saveTimer);
+  if(this.w&&!this.busy&&!this.skipFlush)this.flush();
+  this.skipFlush=false;this.dirty=false;this.baseline=null;
+  this.original=null;this.syncLocks();this.obs?.disconnect();this.events?.abort();clearTimeout(this.saveTimer);clearTimeout(this.maxTimer);this.maxTimer=null;
   this.clearInk();CSS.highlights?.delete("rd9-native");
   this.lite?.destroy();this.host?.remove();
   this.host=this.w=this.lite=this.source=this.model=null;this.history=false;this.preview=false;
  }
  async tick(){
-  if(this.busy)return;
+  if(this.busy||this.waitingForShow)return;
   const p=editor(),id=p?.block?.rootID;
+  if(this.w&&(p!==this.source||id!==this.doc||!this.active()||!p?.wysiwyg?.element?.isConnected)){
+   if(this.returning)return;
+   if(!this.confirmLeave()){
+    this.returning=true;
+    try{
+     if(!this.active())document.querySelector('.dock [data-type$="DraftPanel"]')?.click();
+     if(id!==this.doc||!this.source.wysiwyg.element.isConnected)await openTab({app:this.app,doc:{id:this.doc}});
+    }finally{setTimeout(()=>{this.returning=false},600)}
+    return;
+   }
+   this.leave();
+  }
   const old=document.getElementById("sr-local");
   if(old?.offsetWidth&&old.offsetHeight&&old.checkVisibility({visibilityProperty:true})&&this.active()){
    if(this.source)this.leave();this.panel.textContent="请先收起旧版审阅与修订面板，再使用草稿。";return;
@@ -446,10 +603,20 @@ module.exports=class DraftReview extends Plugin{
   try{
    const current=await this.readDoc();if(seq!==this.seq)return;
    this.key="review-lite9:"+id;
-   this.raw=localStorage.getItem(this.key);
-   const saved=JSON.parse(this.raw);this.hideInk=false;
+   this.migrate=false;this.raw=this.readReview(this.key);
+   let saved=JSON.parse(this.raw);this.hideInk=false;
    this.original=p.wysiwyg.element;this.syncLocks();
-   this.model=saved||{notes:[],done:[]};
+   this.model=saved||{notes:[],done:[],base:"",draft:"",links:{}};
+   this.baseline=this.model.checkpoint||this.state();
+   this.dirty=!!this.model.checkpoint;
+   if(this.dirty){
+    if(!this.recover()){
+     this.original=null;this.syncLocks();
+     this.panel.innerHTML='<p>临时草稿已保留</p>'+button("retryRecovery","重新选择");
+     return;
+    }
+    saved=this.model;
+   }
    const base=saved?.base?splitHTML(saved.base):current;
    this.conflict=!same(base,current);
    this.base=base;
@@ -493,10 +660,23 @@ module.exports=class DraftReview extends Plugin{
   this.events=new AbortController();
   const on=(el,name,fn)=>el.addEventListener(name,fn,{capture:true,signal:this.events.signal});
   const draw=()=>{if(this.frame)return;this.frame=requestAnimationFrame(()=>{this.frame=null;if(this.w&&!this.preview)this.nativeInk(this.lite.protyle)})};
-  const update=()=>{draw();clearTimeout(this.saveTimer);this.saveTimer=setTimeout(()=>this.flush(),230)};
+  const update=()=>{
+   draw();clearTimeout(this.saveTimer);
+   this.saveTimer=setTimeout(()=>this.flush(),230);
+   this.maxTimer??=setTimeout(()=>this.flush(),1200);
+  };
   this.obs=new MutationObserver(update);
   this.obs.observe(w,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:["data-content","data-sy-table-cell-rich","data-sy-table-cell-inline","data-marker","data-type","data-subtype","data-task","data-node-id"]});
-  on(window,"pagehide",()=>this.flush());on(document,"selectionchange",draw);on(this.host,"scroll",draw);on(window,"resize",draw);
+  const finish=()=>{if(this.maxTimer!=null||this.obs.takeRecords().length)this.flush()};
+  on(window,"pagehide",finish);
+  on(window,"blur",e=>{if(e.target===window)finish()});
+  on(document,"visibilitychange",()=>{if(document.hidden)finish()});
+  on(document,"selectionchange",draw);on(this.host,"scroll",draw);on(window,"resize",draw);
+  on(w,"input",e=>{
+   if(e.isComposing||this.busy||this.preview)return;
+   if(this.maxTimer==null)this.flush();
+   else update();
+  });
   on(w,"beforeinput",()=>CSS.highlights?.delete("rd9-target"));on(w,"compositionstart",()=>this.composing=true);on(w,"compositionend",()=>{this.composing=false;update()});
   renderMath(w);try{require("siyuan").ProtyleMethod.highlightRender(w)}catch{}
   on(w,"pointerdown",e=>{this.hit(e);this.pointer=true});
@@ -511,17 +691,18 @@ module.exports=class DraftReview extends Plugin{
   });
  }
  flush(){
+  clearTimeout(this.saveTimer);clearTimeout(this.maxTimer);this.maxTimer=null;
   if(!this.w||this.busy||this.preview)return;
   try{
    const after=this.snapshot();if(!after.length||after.some(n=>!idOf(n)))fail("草稿结构不完整");
    this.after=after;
-   this.changes=revisions(this.base,after).flatMap(pieces);this.nativeInk(this.lite.protyle);
-   this.persist();this.error="";
+   this.changes=revisions(this.base,after).flatMap(pieces);
+   this.persist();this.error="";this.nativeInk(this.lite.protyle);
   }catch(e){this.error=e.message}
   this.render();
  }
  persist(){
-  if(localStorage.getItem(this.key)!==this.raw)fail("草稿在其他窗口已更新，请重新打开");
+  if(this.readReview(this.key)!==this.raw)fail("草稿在其他窗口已更新，请重新打开");
   const m=this.model;
   m.base=this.changes.length?html(this.base):"";m.draft=this.changes.length?html(this.after):"";
   m.links={};
@@ -531,8 +712,11 @@ module.exports=class DraftReview extends Plugin{
    tableMarks(grid,table,key,null,state);
    if(state.ri.length!==grid.length||state.ci.length!==width(grid))m.links[this.map.get(key)]={ri:state.ri,ci:state.ci};
   }
+  this.dirty=this.state()!==this.baseline;
+  if(this.dirty)m.checkpoint=this.baseline;
+  else delete m.checkpoint;
   const raw=JSON.stringify(m);
-  if(raw!==this.raw){localStorage.setItem(this.key,raw);this.raw=raw;this.syncLocks()}
+  if(raw!==this.raw||this.migrate){this.writeReview(raw);this.raw=raw;this.migrate=false;this.syncLocks()}
  }
  target(t){
   const id=t.block||t.key;
@@ -597,7 +781,8 @@ module.exports=class DraftReview extends Plugin{
   const {notes,done}=this.model,c=this.changes||[];
   const card=(key,text,actions)=>'<article class="'+(key===this.current?'rd-current':'')+'" data-key="'+esc(key)+'">'+text+'<div>'+button("loc","定位")+actions+'</div></article>';
   const fold=(key,title,count,closed)=>'<button class="rd-fold" data-act="'+key+'" aria-expanded="'+!closed+'">'+(closed?"▸":"▾")+'　'+title+' · '+count+'</button>';
-  const out='<div>'+button("marks","修订",!this.hideInk&&!this.preview)+button("clean","改后",this.hideInk&&!this.preview)+button("original","原文",this.preview)+'</div><p>'+(this.error?esc(this.error):this.conflict?"原文已变化，暂停写入。可导出草稿后全部拒绝。":c.length?"原文已锁定 · 处理完修订后解除":"本机草稿 · 接受后写入原文")+'</p><div>'+button("note","＋ 批注")+button("refresh","刷新原文")+button("export","导出草稿")+'</div><div>'+button("pending","待处理 "+(c.length+notes.length),!this.history)+button("history","已处理 "+done.length,this.history)+'</div>'+
+  const status=this.dirty?"● 有未保存的修改":this.model.savedAt?"已保存 "+new Date(this.model.savedAt).toTimeString().slice(0,5):"无未保存的修改";
+  const out='<div style="display:flex;align-items:center;gap:8px"><span role="status" class="'+(this.dirty?"rd-unsaved":"")+'" style="flex:1;font-size:12px">'+status+'</span>'+button("save","保存")+'</div><div>'+button("marks","修订",!this.hideInk&&!this.preview)+button("clean","改后",this.hideInk&&!this.preview)+button("original","原文",this.preview)+'</div><p>'+(!this.store?'仅客户端缓存 · ':'')+(this.error?esc(this.error):this.conflict?"原文已变化，暂停写入。请先核对原文和草稿。":c.length?"原文已锁定 · 处理完修订后解除":"本机草稿 · 接受后写入原文")+'</p><div>'+button("note","＋ 批注")+button("refresh","刷新原文")+'</div><div>'+button("pending","待处理 "+(c.length+notes.length),!this.history)+button("history","已处理 "+done.length,this.history)+'</div>'+
   (this.history?(done.length?button("clear","清空本文档已处理记录")+'<main class="rd-records">'+done.map(x=>'<article>'+esc(x.label)+'<p>'+esc(x.text)+'</p></article>').join("")+"</main>":"暂无已处理记录"):
   fold("foldEdits","修订",c.length,this.foldEdits)+(this.foldEdits?"":(c.length?'<div class="rd-nav">'+button("prev","↑ 上一处")+'<span>'+(c.findIndex(t=>t.key===this.current)+1||"–")+' / '+c.length+'</span>'+button("next","下一处 ↓")+'</div>':'<h4>暂无修订</h4>')+(c.length?'<div>'+button("acceptAll","全部接受",true)+button("rejectAll","全部拒绝")+'</div>':"")+
   (c.length?'<main class="rd-records rd-edits">'+c.map(t=>card(t.key,"<strong>"+(t.key==="group"?"跨段结构及关联修订":titleOf(t.b[0]))+"</strong><section>"+(t.key==="group"?groupText(t):t.context||describe(t.a,t.b))+"</section>",button("accept","接受",true)+button("reject","拒绝"))).join("")+
@@ -608,20 +793,19 @@ module.exports=class DraftReview extends Plugin{
    for(const el of this.panel.querySelectorAll("main"))el.scrollTop=this.positions[el.className]||0;}
  }
  async act(action,key){
+  if(action==="retryRecovery"&&!this.w){this.leave();this.tick();return}
   if(this.busy||!this.w)return;
   if(action==="foldEdits"||action==="foldNotes"){this[action]=!this[action];this.render();return}
   const m=this.model;
   try{
    this.flush();
-   if(action==="export"){
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(m)],{type:"application/json"}));a.download="draft-"+this.doc+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);return;
-   }
    if(this.error)fail(this.error);
+   if(action==="save"){this.commitRecord();return}
    if(action==="refresh"){
     if(this.changes.length){showMessage("请先处理待处理修订，刷新不会覆盖草稿");return}
     this.busy=true;this.host.inert=true;
     const current=await this.readDoc();
-    if(this.model!==m||editor()!==this.source||this.source.block.rootID!==this.doc||localStorage.getItem(this.key)!==this.raw)fail("文档或草稿已切换，请重新打开");
+    if(this.model!==m||editor()!==this.source||this.source.block.rootID!==this.doc||this.readReview(this.key)!==this.raw)fail("文档或草稿已切换，请重新打开");
     this.busy=false;this.base=current;this.preview=false;this.host.hidden=false;this.conflict=false;
     this.create(html(current));if(!this.error)showMessage("已读取最新保存的原文");return;
    }
@@ -683,7 +867,7 @@ module.exports=class DraftReview extends Plugin{
       if(!n.matches(selector+', [data-type="NodeList"], [data-type="NodeTable"], [data-type="NodeBlockquote"], [data-type="NodeCallout"],[data-type="NodeSuperBlock"],[data-type="NodeMathBlock"],[data-type="NodeCodeBlock"]')||n.querySelector("img,video,audio,[data-type=NodeBlockQueryEmbed]"))fail("暂不支持删除复杂块");
       ops.push({action:"delete",id:idOf(n)});
      }
-     if(localStorage.getItem(this.key)!==this.raw)fail("其他窗口已更新草稿");
+     if(this.readReview(this.key)!==this.raw)fail("其他窗口已更新草稿");
      if(ops.length){
       const id=this.doc,seq=this.seq;
       if(!this.editedDoc){
@@ -693,7 +877,7 @@ module.exports=class DraftReview extends Plugin{
        if(seq!==this.seq||!this.active()||editor()!==this.source||this.source.block.rootID!==id)fail("已离开当前文档，未写入修订");
        if(!same(this.base,await this.readDoc())){this.conflict=true;fail("存档期间原文已变化，未写入修订")}
       }
-      if(seq!==this.seq||localStorage.getItem(this.key)!==this.raw)fail("草稿已变化，未写入修订");
+      if(seq!==this.seq||this.readReview(this.key)!==this.raw)fail("草稿已变化，未写入修订");
       await this.commitBlocks(ops);
       if(seq!==this.seq){await this.saveHistory(id);return}
       this.editedDoc=id;
@@ -710,6 +894,7 @@ module.exports=class DraftReview extends Plugin{
     }
     for(const t of list)m.done.unshift({label:accept?"已接受":"已拒绝",text:t.edit?t.edit.del+" → "+t.edit.add:cardText(t.a)+" → "+cardText(t.b)});
     const at=this.changes.indexOf(list[0]);this.current=null;this.busy=false;this.create(html(this.after));
+    if(accept&&!this.error)this.commitRecord();
     if(this.changes.length){this.nativeInk(this.lite.protyle);this.focusChange(this.changes[Math.min(at,this.changes.length-1)])}return;
    }
    this.persist();

@@ -59,3 +59,5 @@
 .rd-source pre{margin:3px 0 0;max-height:150px;overflow:auto}
 .rd-source-line{max-height:120px;overflow:auto;pointer-events:auto;user-select:text;background:var(--b3-theme-surface);border-radius:5px;padding:3px 8px}
 ::highlight(rd-code){background-color:rgba(48,198,104,.24);text-decoration:underline #46a773}
+
+.rd-panel span.rd-unsaved{color:#984000;background:#fff0d9;border-left:3px solid #e37a12;padding:4px 8px;border-radius:4px;font-weight:600}html[data-theme-mode="dark"] .rd-panel span.rd-unsaved{color:#ffd393;background:#48321e;border-color:#ffa947}
