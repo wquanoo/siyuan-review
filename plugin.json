@@ -1,7 +1,7 @@
 {
   "name": "siyuan-review",
   "author": "wquanoo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "3.9.1",
   "disabledInPublish": true,
   "backends": [
@@ -22,8 +22,7 @@
     "zh-CN": "在思源正文中实时显示增删痕迹，手动添加批注，逐条接受或拒绝修订。"
   },
   "readme": {
-    "default": "README.md",
-    "zh-CN": "README_zh_CN.md"
+    "default": "README.md"
   },
   "keywords": [
     "审阅",

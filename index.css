@@ -53,3 +53,9 @@
 .rd-panel>button.rd-fold:hover{background:color-mix(in srgb,currentColor 14%,var(--b3-theme-background));border:0;box-shadow:none}
 .rd-panel button:is([data-act=accept],[data-act=acceptAll]):hover{background:color-mix(in srgb,#36b779 10%,var(--b3-theme-background))}
 .rd-panel button:is([data-act=reject],[data-act=rejectAll]):hover{background:color-mix(in srgb,#eb5966 10%,var(--b3-theme-background))}
+.rd-source{margin:5px 0;border:1px solid var(--edge);border-radius:6px;background:var(--b3-theme-surface);padding:6px 9px}
+.rd-source small{font-size:12px;color:var(--b3-theme-on-surface)}
+.rd-source pre,.rd-source-line{font:13px/1.6 var(--b3-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.rd-source pre{margin:3px 0 0;max-height:150px;overflow:auto}
+.rd-source-line{max-height:120px;overflow:auto;pointer-events:auto;user-select:text;background:var(--b3-theme-surface);border-radius:5px;padding:3px 8px}
+::highlight(rd-code){background-color:rgba(48,198,104,.24);text-decoration:underline #46a773}
