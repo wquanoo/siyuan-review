@@ -8,6 +8,15 @@ const button=(id,text,primary=false)=>'<button type="button" data-act="'+id+'" c
 function parseBlock(html){const x=document.createElement("template");x.innerHTML=html;return x.content.firstElementChild}
 function signature(el){
  const copy=el.cloneNode(true);
+ // Ignore only transient controls created by SiYuan's image renderer.
+ for(const img of copy.querySelectorAll('[data-type="img"]')){
+  img.querySelectorAll(".protyle-action,.protyle-action__drag").forEach(n=>n.remove());
+  for(const wrap of img.querySelectorAll(".protyle-image-container")){
+   wrap.classList.remove("protyle-image-container","protyle-image-container--compact");
+   if(!wrap.className)wrap.removeAttribute("class");
+  }
+  img.querySelector(".protyle-action__title")?.style.removeProperty("--protyle-image-font-size");
+ }
  copy.querySelectorAll("wbr,.protyle-attr,.protyle-action__table").forEach(e=>e.remove());
  for(const n of [copy,...copy.querySelectorAll("*")]){
   for(const a of ["data-resize-top","data-resize-bottom","updated","data-node-index","spellcheck","contenteditable","draggable"])n.removeAttribute(a);
@@ -41,6 +50,12 @@ function segments(old,now){
   else{run.add+=y[j];pos+=y[j++].length}
  }
  return out;
+}
+function inkText(n){
+ if(!n.querySelector('[data-type~="inline-math"]'))return visibleText(n);
+ const copy=n.cloneNode(true);
+ for(const f of copy.querySelectorAll('[data-type~="inline-math"]'))f.replaceWith("\uFFFC");
+ return visibleText(copy);
 }
 function visibleText(n){return n.textContent.replace(/[\u200b\r\n]/g,"")}
 function spanRange(e,start,len){
@@ -691,6 +706,33 @@ module.exports=class DraftReview extends Plugin{
    for(const prop of ["fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","color"])label.style[prop]=css[prop];
   }
  }
+ bindPaste(w,on,draw){
+  this.pasteSelection=null;this.fullPaste=null;
+  const remember=()=>{
+   const sel=getSelection();
+   if(!sel.rangeCount||sel.isCollapsed)return;
+   const range=sel.getRangeAt(0);
+   if(!w.contains(range.commonAncestorContainer))return;
+   const first=range.startContainer===w?w.children[range.startOffset]:range.startContainer;
+   const line=(first?.nodeType===1?first:first?.parentElement)?.closest(selector);
+   if(line&&line.parentElement===w){
+    const selected=inkText(range.cloneContents()).trim(),whole=body(line);
+    if(whole&&selected&&selected===inkText(whole).trim()){
+     const id=this.map.get(idOf(line))||idOf(line);
+     this.fullPaste={id,until:Date.now()+4000};
+    }
+   }
+   const node=range.startContainer;
+   const block=(node.nodeType===1?node:node.parentElement)?.closest("[data-node-id]");
+   if(!block)return;
+   this.pointer=false;
+   this.pasteSelection={id:idOf(block),cell:block.closest("td,th")};
+   draw();
+  };
+  on(w.ownerDocument.defaultView,"paste",e=>{if(w.contains(e.target))remember()});
+  on(w,"beforeinput",e=>{if(e.inputType?.startsWith("insertFromPaste"))remember()});
+  for(const event of ["pointerdown","keydown"])on(w,event,()=>{this.pasteSelection=null});
+ }
  create(data){
   this.releaseTitle();
   this.obs?.disconnect();this.events?.abort();this.clearInk();this.lite?.destroy();
@@ -708,7 +750,7 @@ module.exports=class DraftReview extends Plugin{
   }
   for(const root of this.base){
    for(const n of [root,...root.querySelectorAll("[data-node-id]")]){
-    const temp=mapped.get(idOf(n));if(n.matches(selector)&&body(n)&&!n.closest("td,th"))this.sourceLines.push([temp,visibleText(body(n))]);if(!temp)continue;
+    const temp=mapped.get(idOf(n));if(n.matches(selector)&&body(n)&&!n.closest("td,th"))this.sourceLines.push([temp,inkText(body(n)),n===root]);if(!temp)continue;
     
     if(n.dataset.type==="NodeCallout")this.callouts.set(temp,n.querySelector(".callout-title")?.textContent||"");
     if(n.dataset.type==="NodeTable"){
@@ -728,6 +770,7 @@ module.exports=class DraftReview extends Plugin{
    this.saveTimer=setTimeout(()=>this.flush(),230);
    this.maxTimer??=setTimeout(()=>this.flush(),1200);
   };
+  this.bindPaste(w,on,draw);
   this.obs=new MutationObserver(update);
   this.obs.observe(w,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:["data-content","data-sy-table-cell-rich","data-sy-table-cell-inline","data-marker","data-type","data-subtype","data-task","data-node-id"]});
   const finish=()=>{if(this.maxTimer!=null||this.obs.takeRecords().length)this.flush()};
@@ -740,7 +783,7 @@ module.exports=class DraftReview extends Plugin{
    if(this.maxTimer==null)this.flush();
    else update();
   });
-  on(w,"beforeinput",()=>CSS.highlights?.delete("rd9-target"));on(w,"compositionstart",()=>this.composing=true);on(w,"compositionend",()=>{this.composing=false;update()});
+  on(w,"beforeinput",()=>{this.pointer=false;CSS.highlights?.delete("rd9-target")});on(w,"compositionstart",()=>this.composing=true);on(w,"compositionend",()=>{this.composing=false;update()});
   renderMath(w);try{require("siyuan").ProtyleMethod.highlightRender(w)}catch{}
   on(w,"pointerdown",e=>{this.hit(e);this.pointer=true});
   for(const event of ["pointerup","pointercancel","blur"])on(window,event,()=>{this.pointer=false;draw()});
@@ -759,8 +802,16 @@ module.exports=class DraftReview extends Plugin{
   try{
    const after=this.snapshot();if(!after.length||after.some(n=>!idOf(n)))fail("草稿结构不完整");
    this.after=after;
-   this.changes=revisions(this.base,after).flatMap(pieces);
-   this.persist();this.error="";this.nativeInk(this.lite.protyle);
+   const blocks=revisions(this.base,after);
+   const full=new Set(this.model.wholePastes||[]);
+   if(this.fullPaste&&Date.now()<this.fullPaste.until)full.add(this.fullPaste.id);
+   const keep=blocks.filter(t=>full.has(t.key)&&t.a.length&&t.b.length&&readable(t.a[0])!==readable(t.b[0])).map(t=>t.key);
+   if(keep.length)this.model.wholePastes=keep;else delete this.model.wholePastes;
+   if(keep.includes(this.fullPaste?.id))this.fullPaste=null;
+   this.changes=blocks.flatMap(t=>keep.includes(t.key)?[{...t,context:"<del>"+esc(readable(t.a[0]))+"</del><ins>"+esc(readable(t.b[0]))+"</ins>"}]:pieces(t));
+   this.persist();this.error="";
+  }catch(e){this.error=e.message}
+  try{this.nativeInk(this.lite.protyle);
   }catch(e){this.error=e.message}
   this.render();
  }
@@ -976,24 +1027,89 @@ module.exports=class DraftReview extends Plugin{
   const el=this.panel;
   return !!(el?.offsetWidth&&el.offsetHeight&&el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().left<innerWidth&&el.getBoundingClientRect().right>0);
  }
+ clearDeleted(){
+  for(const item of this.deletedViews?.values()||[]){item.fx?.cancel();item.view.remove()}
+  this.deletedViews?.clear();
+ }
+ paintDeleted(host,groups){
+  const views=this.deletedViews??=new Map();
+  for(const [key,item] of views)if(!groups.has(key)){
+   item.fx?.cancel();item.view.remove();views.delete(key);
+  }
+  const ref=new Map(Array.from(this.original?.children||[],n=>[idOf(n),n]));
+  for(const [key,{anchor,next,lines}] of groups){
+   let item=views.get(key);
+   if(!item){
+    const view=document.createElement("div");
+    view.className="rd9-ink rd-deleted-lines";view.setAttribute("aria-hidden","true");
+    view.inert=true;host.append(view);
+    const side=next?"marginTop":"marginBottom";
+    item={view,anchor,side,gap:parseFloat(getComputedStyle(anchor)[side])||0};views.set(key,item);
+   }
+   const {view,side}=item;
+   view.style.width=anchor.getBoundingClientRect().width+"px";
+   const stamp=lines.map(x=>idOf(x.old)).join(",");
+   if(stamp!==item.stamp){
+    view.replaceChildren();
+    for(const {old,text} of lines){
+     const row=document.createElement("div"),del=document.createElement("del");
+     row.append(del);del.textContent=text;row.style.overflowWrap="anywhere";
+     view.append(row);
+    }
+    item.stamp=stamp;
+   }
+   lines.forEach(({old},i)=>{
+    const row=view.children[i],heading=old.dataset.type==="NodeHeading";
+    const actual=ref.get(idOf(old))||Array.from(this.w.children).find(n=>n.dataset.type===old.dataset.type&&n.dataset.subtype===old.dataset.subtype);
+    const sample=actual&&(body(actual)||actual);
+    const css=getComputedStyle(sample||this.w);
+    for(const prop of ["fontFamily","fontSize","fontStyle","fontWeight","lineHeight","letterSpacing","textIndent","textAlign","direction"])row.style[prop]=css[prop];
+    if(!sample&&heading){row.style.fontSize=([0,2,1.75,1.5,1.25,1.1,1][Number(old.dataset.subtype?.slice(1))]||1.25)+"em";row.style.fontWeight="bold";row.style.lineHeight="1.5"}
+    row.style.padding=sample?css.padding:"4px 0";
+    if(!old.matches(selector))row.style.fontFamily="monospace";
+   });
+   const height=view.offsetHeight;
+   if(height!==item.height){
+    item.height=height;item.fx?.cancel();
+    const frame={[side]:height+item.gap+"px"};
+    item.fx=anchor.animate([frame,frame],{duration:1,fill:"both"});
+   }
+  }
+  const box=host.getBoundingClientRect();
+  for(const {view,anchor,height,side} of views.values()){
+   const rect=anchor.getBoundingClientRect();
+   view.style.left=rect.left-box.left+host.scrollLeft-host.clientLeft+"px";
+   view.style.top=(side==="marginTop"?rect.top-height:rect.bottom)-box.top+host.scrollTop-host.clientTop+"px";
+  }
+ }
  sourceInk(host){
   const rules=[],ranges=[];
   const live=new Map([...this.w.children].map(n=>[this.map.get(idOf(n))||idOf(n),n]));
   const removed=new Map();
   const green="{background-color:rgba(54,190,114,.17)!important;box-shadow:inset 0 -1px #50ac77}";
+  // Anchor removed top-level lines at their original gap, independent of
+  // neighbouring editors, including images and non-editable content.
+  if(!this.hideInk){
+   let next=null;
+   for(let i=this.base.length-1;i>=0;i--){
+    const old=this.base[i],node=live.get(idOf(old));
+    if(node){next=node;continue}
+    if(!old.matches(selector+', [data-type=NodeCodeBlock],[data-type=NodeMathBlock]'))continue;
+    const anchor=next||this.w.lastElementChild;if(!anchor)continue;
+    const key=next?anchor:(this.tailAnchor===anchor?this.tailKey:(this.tailAnchor=anchor,this.tailKey={}));
+    const text=readable(old);
+    if(text.trim()){
+     if(!removed.has(key))removed.set(key,{anchor,next,lines:[]});
+     removed.get(key).lines.unshift({old,text});
+    }
+   }
+  }
   if(!this.hideInk)for(const t of this.changes){
    if(t.edit)continue;
-   for(const old of t.a){
-    if(live.has(idOf(old))||!old.matches('[data-type=NodeCodeBlock],[data-type=NodeMathBlock]'))continue;
-    const index=this.base.indexOf(old);
-    const next=this.base.slice(index+1).find(b=>live.has(idOf(b)));
-    const anchor=next?live.get(idOf(next)):this.w.lastElementChild;if(!anchor)continue;
-    const key=stylePath(anchor,this.host)+(next?"::before":"::after");
-    removed.set(key,(removed.get(key)||"")+cardText([old])+"\n");
-   }
    for(const block of t.b){
     const original=t.a.find(n=>idOf(n)===idOf(block)),node=live.get(idOf(block));
     if(!node)continue;
+    if(this.model.wholePastes?.includes(idOf(block))&&this.ink.has(body(node)))continue;
     for(const [title,sel,read] of types){
      const prev=original?collect([original],sel):[],current=collect([node],sel);
      const match=matchSources(prev.map(read),current.map(read));
@@ -1026,7 +1142,7 @@ module.exports=class DraftReview extends Plugin{
     }
    }
   }
-  for(const [path,text] of removed)rules.push(path+"{display:block;content:"+cssLiteral(text)+";padding:6px 10px;white-space:pre-wrap;font-family:monospace;overflow-wrap:anywhere;color:#ae2343;background:#ffe5ea;text-decoration:line-through}");
+  this.paintDeleted(host,removed);
   if(CSS.highlights){
    if(ranges.length)CSS.highlights.set("rd-code",new Highlight(...ranges));else CSS.highlights.delete("rd-code");
   }
@@ -1061,7 +1177,7 @@ module.exports=class DraftReview extends Plugin{
    item.view.remove();item.fx?.cancel();this.removedRows.delete(block);
   }
  }
- clearInk(){this.focusBox?.remove();this.focusBox=null;CSS.highlights?.delete("rd9-target");
+ clearInk(){this.clearDeleted();this.focusBox?.remove();this.focusBox=null;CSS.highlights?.delete("rd9-target");
   this.mathStyle?.remove();this.mathStyle=null;CSS.highlights?.delete("rd-code");this.clearRows(true);
   for(const [e,{view,fx}] of this.ink){fx.cancel();view.remove()}
   this.ink.clear();
@@ -1085,10 +1201,11 @@ module.exports=class DraftReview extends Plugin{
    for(const n of this.w.querySelectorAll('[data-type="NodeCallout"]'))pending.set(idOf(n)+"/title",{base:this.callouts.get(idOf(n))||""});
    const live=new Set(Array.from(this.w.querySelectorAll(selector),idOf));
    let anchor=null,prefix=[];
-   for(const [key,text] of this.sourceLines){
+   for(const [key,text,topLevel] of this.sourceLines){
     if(key&&live.has(key)){
      pending.set(key,{base:[...prefix,text].join("\n")});prefix=[];anchor=key;
-    }else if(anchor)pending.get(anchor).base+="\n"+text;
+    }else if(topLevel){continue}
+    else if(anchor)pending.get(anchor).base+="\n"+text;
     else prefix.push(text);
    }
    if(prefix.length){
@@ -1098,20 +1215,27 @@ module.exports=class DraftReview extends Plugin{
    for(const n of this.w.querySelectorAll(selector))if(!n.closest("td,th")&&idOf(n)&&!pending.has(idOf(n)))pending.set(idOf(n),{base:""});
   }
   for(const [key,{base}] of pending){
+   try{
    const [id,row,col]=key.split("/"),b=locate(p,{id});
    const cell=row===undefined?null:b?.querySelector("table")?.rows[row]?.cells[col];
    const editor=cell?.querySelector(".table__cell-editor .protyle-wysiwyg");
    const single=editor?.children.length===1&&editor.firstElementChild.matches(selector)?body(editor.firstElementChild):null;
    const e=row==="title"?b?.querySelector(":scope > .callout-info .callout-title"):row===undefined?body(b):single||editor||cell;
-   if(!e||!e.offsetWidth||e.querySelector(mathSelector))continue;
+   if(!e||!e.offsetWidth)continue;
+   const math=!!e.querySelector(mathSelector);
+   if(math&&(cell||row!==undefined))continue;
    const active=e.contains(sel.focusNode)&&p.wysiwyg.element.contains(document.activeElement);
-   const actual=visibleText(e);
+   const actual=inkText(e);
    if(actual===base)continue;
-   const changes=segments(base,actual);
-   for(const x of changes)if(x.add){const r=spanRange(e,x.pos,x.add.length);if(r)green.push(r)}
-   if(!changes.some(x=>x.del)||(!this.composing&&!sel.isCollapsed&&sel.containsNode(e,true))||this.pointer&&!this.ink.has(e))continue;
-   if(e.querySelector("img,iframe,svg,video,script,style,object,embed,input,button"))continue;
-   if(!cell&&e.querySelector("[contenteditable=false]:not(.protyle-attr)"))continue;
+   const original=this.map.get(id)||id;
+   const full=row===undefined&&(this.model.wholePastes?.includes(original)||(this.fullPaste?.id===original&&Date.now()<this.fullPaste.until));
+   const prior=full&&this.base.find(n=>idOf(n)===original);
+   const changes=prior?[{pos:0,del:readable(prior),add:actual}]:segments(base,actual);
+   if(!math)for(const x of changes)if(x.add){const r=spanRange(e,x.pos,x.add.length);if(r)green.push(r)}
+   const replacing=full||this.pasteSelection?.id===id||(cell&&this.pasteSelection?.cell===cell);
+   if((!math&&!changes.some(x=>x.del))||(!replacing&&!this.composing&&!sel.isCollapsed&&sel.containsNode(e,true))||this.pointer&&!this.ink.has(e))continue;
+   if(e.querySelector("img,iframe,video,script,style,object,embed,input,button")||[...e.querySelectorAll("svg")].some(n=>!n.closest(mathSelector)))continue;
+   if(!cell&&e.querySelector('[contenteditable=false]:not(.protyle-attr):not(span):not(wbr)'))continue;
 
 
    let layer=this.ink.get(e);
@@ -1125,14 +1249,18 @@ module.exports=class DraftReview extends Plugin{
    let cursor=-1;
    if(active&&(sel.isCollapsed||this.composing)){
     const r=document.createRange();r.selectNodeContents(e);r.setEnd(sel.focusNode,sel.focusOffset);
-    const offset=r.toString().replace(/[\u200b\r\n]/g,"").length;
+    const offset=math?inkText(r.cloneContents()).length:r.toString().replace(/[\u200b\r\n]/g,"").length;
     cursor=offset+changes.reduce((sum,x)=>sum+(x.pos<=offset?x.del.replaceAll("\n","").length:0),0);
    }
-   const stamp=JSON.stringify([base,actual,e.innerHTML,cursor]);
+   const stamp=JSON.stringify([base,actual,e.innerHTML,cursor,!!full]);
    if(stamp!==layer.stamp){
     layer.stamp=stamp;
     const clone=e.cloneNode(true);
     clone.querySelectorAll("wbr,.protyle-attr").forEach(n=>n.remove());
+    const slots=[];
+    if(math)for(const f of formulas(clone)){
+     const slot=document.createElement("span");slot.textContent="\uFFFC";f.replaceWith(slot);slots.push(f);
+    }
     for(const x of changes.reverse()){
      if(x.add){
       const r=spanRange(clone,x.pos,x.add.length);
@@ -1150,6 +1278,15 @@ module.exports=class DraftReview extends Plugin{
      const r=spanRange(clone,cursor,1);
      if(r){r.collapse(true);r.insertNode(mark)}else clone.append(mark);
     }
+    if(math||base.includes("\uFFFC")){
+     const walker=document.createTreeWalker(clone,NodeFilter.SHOW_TEXT),nodes=[];
+     while(walker.nextNode())if(walker.currentNode.data.includes("\uFFFC"))nodes.push(walker.currentNode);
+     for(const node of nodes){
+      const bits=node.data.split("\uFFFC"),out=[bits.shift()];
+      for(const text of bits)out.push(node.parentElement.closest("del")?"":slots.shift()||"",text);
+      node.replaceWith(...out);
+     }
+    }
     view.replaceChildren(...clone.childNodes);
    }
    const height=view.offsetHeight;
@@ -1159,9 +1296,11 @@ module.exports=class DraftReview extends Plugin{
     layer.fx=e.animate([frame,frame],{duration:1,fill:"both"});
    }
    used.add(e);
+   }catch(err){if(!this.inkWarning){console.warn("审阅与修订：段落标记绘制失败",err);this.inkWarning=true}}
   }
-  for(const [e,l] of this.ink)if(!used.has(e)){l.fx.cancel();l.view.remove();this.ink.delete(e)}
-  this.sourceInk(host);this.clearRows(false);
+  for(const [e,l] of this.ink)if(!used.has(e)){l.fx?.cancel();l.view.remove();this.ink.delete(e)}
+  try{this.sourceInk(host)}catch(err){console.warn("审阅与修订：块标记绘制失败",err)}
+  this.clearRows(false);
   const box=host.getBoundingClientRect();
   for(const [block,item] of this.removedRows){
    const rect=block.getBoundingClientRect();
@@ -1189,6 +1328,8 @@ module.exports=class DraftReview extends Plugin{
   if(res.code!==0||res.data?.[0]?.doOperations?.length!==ops.length)fail(res.msg||"写入结果不完整，请检查正文");
  }
 }
+
+
 
 
 
